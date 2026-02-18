@@ -1,4 +1,4 @@
-# {PROJECT NAME}
+# {Genomic Data Incorporated into Healthcare Predictions}
 ## NHSX Analytics Unit - PhD Internship Project
 
 ### About the Project
