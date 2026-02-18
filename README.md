@@ -5,7 +5,7 @@
 
 [![status: experimental](https://github.com/GIScience/badges/raw/master/status/experimental.svg)](https://github.com/GIScience/badges#experimental)
 
-This repository holds code for the {PROJECT NAME} {SHORT DESCRIPTION}
+This repository holds code for the {Genomic Data Incorporated into Healthcare Predictions} {SHORT DESCRIPTION}
 
 [Link to original project propsoal](https://nhsx.github.io/nhsx-internship-projects/)
 
