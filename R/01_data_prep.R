@@ -26,7 +26,7 @@ P_THRESHOLD <- 5e-8        # Genome-wide significance
 
 # LD clumping parameters
 LD_CLUMP_KB  <- 250        # 250 kb window
-LD_CLUMP_R2  <- c(0.1, 0.01)  # Run at both thresholds
+LD_CLUMP_R2  <- c(0.1, 0.01)  # Run at both thresholds per expert recommendation
 LD_CLUMP_P   <- 1          # Include all significant SNPs
 
 
@@ -284,3 +284,33 @@ cat("Clumping: LD-based (IEU API)\n")
 cat("  - Window:", LD_CLUMP_KB, "kb\n")
 cat("  - LD thresholds: r² <", paste(LD_CLUMP_R2, collapse = " and r² < "), "\n")
 cat("  - Reference: 1000 Genomes EUR\n")
+
+# =============================================================================
+# Save intermediate datasets for use in downstream scripts
+# =============================================================================
+
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+
+# 1. protein_info — gene coordinates + file patterns for all 31 proteins
+#    Used in: 02_MR_analysis_DLBCL.R, 03_sensitivity_somascan.R
+saveRDS(protein_info, "data/processed/protein_info.rds")
+
+# 2. outcome — FinnGen R12 DLBCL GWAS summary statistics
+#    Loaded once here to avoid re-reading the large .gz file in every script
+saveRDS(outcome, "data/processed/outcome_finngen_dlbcl.rds")
+
+# 3. config — analysis parameters, so downstream scripts stay in sync
+config <- list(
+  CIS_WINDOW  = CIS_WINDOW,
+  P_THRESHOLD = P_THRESHOLD,
+  LD_CLUMP_KB = LD_CLUMP_KB,
+  LD_CLUMP_R2 = LD_CLUMP_R2,
+  LD_CLUMP_P  = LD_CLUMP_P
+)
+saveRDS(config, "data/processed/config.rds")
+
+cat("\nINTERMEDIATE DATA SAVED\n")
+cat("  data/processed/protein_info.rds\n")
+cat("  data/processed/outcome_finngen_dlbcl.rds\n")
+cat("  data/processed/config.rds\n")
+cat("Load in downstream scripts with readRDS()\n")
