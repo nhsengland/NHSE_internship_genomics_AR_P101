@@ -12,9 +12,8 @@ library(data.table)
 library(meta)
 library(ieugwasr)
 
+Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
 ieugwasr::check_access_token()
-Sys.setenv(OPENGWAS_JWT = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImFwaS1qd3QiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJhcGkub3Blbmd3YXMuaW8iLCJhdWQiOiJhcGkub3Blbmd3YXMuaW8iLCJzdWIiOiJzY2FyQGxlZWRzLmFjLnVrIiwiaWF0IjoxNzcwODEyMzMxLCJleHAiOjE3NzIwMjE5MzF9.d8AZm1olrjndeNCRwmJT7_P_RZCemovUuxXSF4Qm7eXdkRjG13EYv3N9dCOWY6Y5NTM5Sul8wLUDJ7OszS4fPOD3RRhearz3ay_kEuUtAeLM-FH7M6rCNUgi9Rlmk8rW_tYSc_LCLe5apzhHWRrL1wWmSrI3XaZAjpoGr5zyRGM_wje3tiU8LJuTSuZ38pzORBCLBNm0jP-T0E_y6o-wcgAItY2LV6i0FRevXdvwEc9ih_VXzn-aQZzXA6P6YayMlg1IOosB3fzw3ZbC2DZUiUYYMeZDsh-4VqoZUs2RIztHIoVfVoShD4OdfX36k21G64o_l4bWVFSzRp0BkzSD1Q")
-setwd("/Users/scar/Downloads/")
 
 
 # =============================================================================
@@ -202,10 +201,9 @@ for(prot in proteins_to_test) {
     # -------------------------------------------------------------------------
     cat("\nStep 1: Loading pQTL data (as outcome)...\n")
 
-    tarfile <- list.files(pattern = paste0(prot, ".*\\.tar$|", info$gene, ".*\\.tar$"))
+    tarfile <- list.files("data/raw/", pattern = paste0(prot, ".*\\.tar$|", info$gene, ".*\\.tar$"))
     if(length(tarfile) > 0) {
-      cat("  Extracting", tarfile[1], "...\n")
-      system(paste0("tar -xf '", tarfile[1], "'"))
+      system(paste0("tar -xf 'data/raw/", tarfile[1], "'"))
     }
 
     files <- list.files(pattern = info$pattern, full.names = TRUE, recursive = TRUE)
@@ -220,7 +218,7 @@ for(prot in proteins_to_test) {
     # -------------------------------------------------------------------------
     cat("\nStep 2: Mapping rsIDs...\n")
 
-    rsid_file <- paste0("olink_rsid_map_mac5_info03_b0_7_chr",
+    rsid_file <- paste0("data/raw/olink_rsid_map_mac5_info03_b0_7_chr",
                         info$chr, "_patched_v2.tsv.gz")
     if(!file.exists(rsid_file)) { cat("  rsID map not found:", rsid_file, "\n"); next }
 
