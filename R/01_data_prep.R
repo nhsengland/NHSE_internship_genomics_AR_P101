@@ -14,7 +14,6 @@ library(ieugwasr)
 
 Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
 ieugwasr::check_access_token()
-setwd("/user/Downloads/") # change to your working directory
 
 
 # Configuration
@@ -229,7 +228,7 @@ missing_chrs <- c()
 found_chrs   <- c()
 
 for(chr in needed_chrs) {
-  file <- paste0("olink_rsid_map_mac5_info03_b0_7_chr", chr, "_patched_v2.tsv.gz")
+  file <- paste0("data/raw/olink_rsid_map_mac5_info03_b0_7_chr", chr, "_patched_v2.tsv.gz")
   if(file.exists(file)) {
     found_chrs <- c(found_chrs, chr)
   } else {
@@ -267,10 +266,10 @@ cat("\nFound coordinates for", length(protein_info), "proteins\n")
 
 cat("LOADING OUTCOME DATA\n")
 
-setwd("/user/Downloads/IL10_P22301_OID20431_v1_Inflammation") # change the working directory to yours
-outcome <- fread("finngen_R12_DLBCL.gz")
+
+outcome <- fread("data/raw/finngen_R12_DLBCL.gz")
 cat("Loaded", nrow(outcome), "variants from FinnGen R12 DLBCL\n")
-setwd("/user/Downloads/")
+
 
 
 # Print analysis settings
