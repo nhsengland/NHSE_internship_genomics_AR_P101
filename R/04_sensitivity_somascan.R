@@ -12,9 +12,9 @@ library(httr)
 library(jsonlite)
 
 # Set your IEU OpenGWAS API token
-Sys.setenv(OPENGWAS_JWT = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImFwaS1qd3QiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJhcGkub3Blbmd3YXMuaW8iLCJhdWQiOiJhcGkub3Blbmd3YXMuaW8iLCJzdWIiOiJzY2FyQGxlZWRzLmFjLnVrIiwiaWF0IjoxNzcyNjM2MDcyLCJleHAiOjE3NzM4NDU2NzJ9.QPpPaJGmkGqS9YIwbviThZk58HyfJaC247tZozZrPsxfr2kN3Sz2hCd1yOFF02vSFkQT65_qeRiO2ob1PHv3FfYu9jI3AReUc-TkSVKhnghqqfAyPddlp3sJS0sNCzofzhkqTq_6qC0e7B9DQ7dv8YBq1O23Bi1KQKvuAKAU36qGHyHE6qEC3pwRwL13G2vwGPrl9xLoFkuc1Ulw-mlYrLOR2lzMgVf7SE4-1GVr7q8euNekATwSAv6KhSRyrZ7i17yTsEq4MFgABmfDtLe-mFY059vHY3_ljyvwqDzTgKOgQaeCKpUy6bmMlbDATig6a88_LYJeufQBWx49kPMaUA")
 
-setwd("/Users/scar/Downloads/")
+Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
+ieugwasr::check_access_token()
 
 # =============================================================================
 # Configuration
@@ -355,7 +355,7 @@ for (prot in ALL_PROTEINS) {
     if (prot == "CD40") {
       cis <- fetch_cd40_opengwas(info)
     } else {
-      filepath <- SOMASCAN_FILES[[prot]]
+      filepath <- file.path("data/raw/", SOMASCAN_FILES[[prot]])
       if (!file.exists(filepath)) {
         cat("  ✗ File not found:", filepath, "\n")
         next
