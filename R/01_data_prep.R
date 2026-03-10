@@ -12,10 +12,9 @@ library(jsonlite)
 library(ieugwasr)  
 
 
-# Set your IEU OpenGWAS API token
+Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
 ieugwasr::check_access_token()
-Sys.setenv(OPENGWAS_JWT="eyJhbGciOiJSUzI1NiIsImtpZCI6ImFwaS1qd3QiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJhcGkub3Blbmd3YXMuaW8iLCJhdWQiOiJhcGkub3Blbmd3YXMuaW8iLCJzdWIiOiJzY2FyQGxlZWRzLmFjLnVrIiwiaWF0IjoxNzcwODEyMzMxLCJleHAiOjE3NzIwMjE5MzF9.d8AZm1olrjndeNCRwmJT7_P_RZCemovUuxXSF4Qm7eXdkRjG13EYv3N9dCOWY6Y5NTM5Sul8wLUDJ7OszS4fPOD3RRhearz3ay_kEuUtAeLM-FH7M6rCNUgi9Rlmk8rW_tYSc_LCLe5apzhHWRrL1wWmSrI3XaZAjpoGr5zyRGM_wje3tiU8LJuTSuZ38pzORBCLBNm0jP-T0E_y6o-wcgAItY2LV6i0FRevXdvwEc9ih_VXzn-aQZzXA6P6YayMlg1IOosB3fzw3ZbC2DZUiUYYMeZDsh-4VqoZUs2RIztHIoVfVoShD4OdfX36k21G64o_l4bWVFSzRp0BkzSD1Q")
-setwd("/Users/scar/Downloads/") # change to your working directory
+setwd("/user/Downloads/") # change to your working directory
 
 
 # Configuration
@@ -268,10 +267,10 @@ cat("\nFound coordinates for", length(protein_info), "proteins\n")
 
 cat("LOADING OUTCOME DATA\n")
 
-setwd("/Users/scar/Downloads/IL10_P22301_OID20431_v1_Inflammation")
+setwd("/user/Downloads/IL10_P22301_OID20431_v1_Inflammation") # change the working directory to yours
 outcome <- fread("finngen_R12_DLBCL.gz")
 cat("Loaded", nrow(outcome), "variants from FinnGen R12 DLBCL\n")
-setwd("/Users/scar/Downloads/")
+setwd("/user/Downloads/")
 
 
 # Print analysis settings
