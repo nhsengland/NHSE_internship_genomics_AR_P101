@@ -27,7 +27,7 @@ Transfers the optimised Cox-PASNet model trained on GSE181063 to the held-out GS
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/<your-username>/cox-pasnet-dlbcl.git
+git clone <repository-url>
 cd cox-pasnet-dlbcl
 ```
 
