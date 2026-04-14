@@ -1,7 +1,9 @@
 # Mendelian Randomisation: SomaScan sensitivity analysis (deCODE genetics)
-# Replicates main Olink MR findings using deCODE SomaScan pQTL data
-# Ferkingstad et al. 2021, Nature Genetics (35,559 Icelanders, 4,907 aptamers)
-# Requires: 02_mr_analysis.R to have been run first (for outcome data)
+# Script 04: Replicates main Olink MR findings using deCODE SomaScan pQTL data
+# - Ferkingstad et al. 2021, Nature Genetics (35,559 Icelanders, 4,907 aptamers)
+# - Proteins tested: TNF, IL6R, CSF2 (from deCODE files); CD40 (via IEU OpenGWAS)
+#
+# Requires: 01_data_prep.R and 02_MR_analysis.R to have been run first
 
 library(data.table)
 library(ieugwasr)
@@ -11,13 +13,20 @@ library(rmeta)
 library(httr)
 library(jsonlite)
 
-# Set your IEU OpenGWAS API token
+source("utils.R")
 
-Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
+
+# =============================================================================
+# IEU OpenGWAS authentication
+# Token is read from the OPENGWAS_JWT environment variable (set in ~/.Renviron)
+# =============================================================================
+
 ieugwasr::check_access_token()
+
 
 # =============================================================================
 # Configuration
+# Matches main Olink analysis in 02_MR_analysis.R for direct comparability
 # =============================================================================
 
 SOMASCAN_FILES <- list(
@@ -26,11 +35,12 @@ SOMASCAN_FILES <- list(
   CSF2 = "4697_59_CSF2_GM_CSF.txt.gz"
 )
 
-CIS_WINDOW  <- 5e6   # ±5 Mb — matches main Olink analysis in 02_mr_analysis.R
+CIS_WINDOW  <- 5e6            # ±5 Mb — matches main Olink analysis
 P_THRESHOLD <- 5e-8
 LD_CLUMP_R2 <- c(0.1, 0.01)
 LD_CLUMP_KB <- 10000
 LD_CLUMP_P  <- 1
+
 
 # =============================================================================
 # Get gene coordinates from Ensembl GRCh37
@@ -72,6 +82,7 @@ for (prot in names(SOMASCAN_GENES)) {
 }
 cat("Coordinates retrieved for", length(PROTEIN_INFO), "proteins\n\n")
 
+
 # =============================================================================
 # Load outcome data
 # =============================================================================
@@ -80,84 +91,6 @@ cat("Loading outcome data...\n")
 outcome <- readRDS("data/processed/outcome_finngen_dlbcl.rds")
 cat("  Loaded", nrow(outcome), "outcome variants\n\n")
 
-# =============================================================================
-# Helper functions
-# =============================================================================
-
-ld_clump_variants <- function(dat, kb = LD_CLUMP_KB,
-                               r2_thresholds = LD_CLUMP_R2,
-                               p = LD_CLUMP_P) {
-  clump_input <- data.frame(rsid = dat$rsid, pval = dat$pval, id = "exposure")
-  clump_input <- clump_input[!is.na(clump_input$rsid), ]
-
-  if (nrow(clump_input) == 0) {
-    warning("No valid rsIDs for clumping")
-    return(setNames(lapply(r2_thresholds, function(x) dat[0, ]),
-                    paste0("r2_", r2_thresholds)))
-  }
-
-  results <- lapply(r2_thresholds, function(r2) {
-    cat("  LD clumping: window =", kb, "kb, r² <", r2, "\n")
-    clumped <- ld_clump(dat = clump_input, clump_kb = kb,
-                        clump_r2 = r2, clump_p = p, pop = "EUR")
-    out <- dat[dat$rsid %in% clumped$rsid, ]
-    cat("  ->", nrow(dat), "SNPs in,", nrow(out), "SNPs retained\n")
-    out
-  })
-  names(results) <- paste0("r2_", r2_thresholds)
-  return(results)
-}
-
-ivw_est <- function(bx, by, sx, sy) {
-  fit      <- summary(lm(by ~ bx - 1, weights = sy^-2))
-  beta     <- fit$coef[1, 1]
-  se       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  df       <- length(by) - 1
-  pval     <- 2 * (1 - pt(abs(beta / se), df))
-  ci_lower <- beta + (-1 * qt(df = df, 0.975) * se)
-  ci_upper <- beta + (1  * qt(df = df, 0.975) * se)
-  list(beta = beta, se = se, lower = ci_lower, upper = ci_upper, pval = pval)
-}
-
-egger_est <- function(bx, by, sx, sy) {
-  fit            <- summary(lm(by ~ bx, weights = sy^-2))
-  df             <- length(by) - 2
-  beta           <- fit$coef[2, 1]
-  se_beta        <- fit$coef[2, 2] / min(fit$sigma, 1)
-  pval_beta      <- 2 * (1 - pt(abs(beta / se_beta), df))
-  ci_lower_beta  <- beta + (-1 * qt(df = df, 0.975) * se_beta)
-  ci_upper_beta  <- beta + (1  * qt(df = df, 0.975) * se_beta)
-  alpha          <- fit$coef[1, 1]
-  se_alpha       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  pval_alpha     <- 2 * (1 - pt(abs(alpha / se_alpha), df))
-  ci_lower_alpha <- alpha + (-1 * qt(df = df, 0.975) * se_alpha)
-  ci_upper_alpha <- alpha + (1  * qt(df = df, 0.975) * se_alpha)
-  list(beta = beta, se_beta = se_beta,
-       lower_beta = ci_lower_beta, upper_beta = ci_upper_beta, pval_beta = pval_beta,
-       alpha = alpha, se_alpha = se_alpha,
-       lower_alpha = ci_lower_alpha, upper_alpha = ci_upper_alpha, pval_alpha = pval_alpha)
-}
-
-wm_est <- function(betas, weights) {
-  n           <- length(betas)
-  ord         <- order(betas)
-  betas_ord   <- betas[ord]
-  weights_ord <- weights[ord]
-  cumsum_w    <- cumsum(weights_ord)
-  total_w     <- cumsum_w[n]
-  percentiles <- (100 / total_w) * (cumsum_w - weights_ord / 2)
-  if (min(abs(percentiles - 50)) == 0) {
-    idx <- which(percentiles == 50)
-    return(list(beta = betas_ord[idx]))
-  }
-  below_50    <- sum(percentiles < 50)
-  idx1        <- below_50
-  idx2        <- below_50 + 1
-  median_beta <- betas_ord[idx1] +
-    (50 - percentiles[idx1]) * (betas_ord[idx2] - betas_ord[idx1]) /
-    (percentiles[idx2] - percentiles[idx1])
-  list(beta = median_beta)
-}
 
 # =============================================================================
 # Parse deCODE SomaScan file
@@ -217,12 +150,12 @@ parse_somascan_file <- function(filepath, gene_info) {
           format(min(sig_chr$GENPOS), big.mark = ","), "-",
           format(max(sig_chr$GENPOS), big.mark = ","), "\n")
     }
-    cat("  Cis window:",
+    cat("  Cis window (±", CIS_WINDOW / 1e6, "Mb):",
         format(gene_info$start - CIS_WINDOW, big.mark = ","), "-",
         format(gene_info$end   + CIS_WINDOW, big.mark = ","), "\n")
   }
 
-  # Filter to cis region
+  # Filter to cis region (±5 Mb, genome-wide significant)
   cis <- dat[
     !is.na(dat$CHROM) &
     dat$CHROM  == gene_info$chr &
@@ -232,13 +165,14 @@ parse_somascan_file <- function(filepath, gene_info) {
     dat$pval   <= P_THRESHOLD,
   ]
 
-  cat("  Cis-pQTLs (±1 Mb, P <", P_THRESHOLD, "):", nrow(cis), "\n")
+  cat("  Cis-pQTLs (±", CIS_WINDOW / 1e6, "Mb, P <", P_THRESHOLD, "):", nrow(cis), "\n")
 
   if (!"A1FREQ" %in% names(cis)) {
     cat("  WARNING: No allele frequency column — using MAF=0.3 placeholder\n")
     cis$A1FREQ <- 0.3
   }
   if (!"N" %in% names(cis)) {
+    # N set to Ferkingstad et al. 2021 sample size
     cis$N <- 35559
     cat("  NOTE: N set to 35,559 (Ferkingstad et al. 2021)\n")
   }
@@ -246,8 +180,11 @@ parse_somascan_file <- function(filepath, gene_info) {
   return(cis)
 }
 
+
 # =============================================================================
-# Fetch CD40 from IEU OpenGWAS (no deCODE file available)
+# Fetch CD40 from IEU OpenGWAS (no deCODE local file available)
+# Note: N is approximated as 35,559 (Ferkingstad et al. 2021) if the chosen
+# OpenGWAS dataset is from deCODE; verify N if a different dataset is selected.
 # =============================================================================
 
 fetch_cd40_opengwas <- function(gene_info) {
@@ -271,7 +208,7 @@ fetch_cd40_opengwas <- function(gene_info) {
     }
 
     if (nrow(cd40_hits) == 0) {
-      cat("  ✗ No CD40 pQTL dataset found on OpenGWAS\n")
+      cat("  No CD40 pQTL dataset found on OpenGWAS\n")
       return(NULL)
     }
 
@@ -294,7 +231,7 @@ fetch_cd40_opengwas <- function(gene_info) {
                                       id = chosen$id, proxies = 0)
 
     if (is.null(cis_raw) || nrow(cis_raw) == 0) {
-      cat("  ✗ No variants returned\n")
+      cat("  No variants returned\n")
       return(NULL)
     }
 
@@ -302,10 +239,12 @@ fetch_cd40_opengwas <- function(gene_info) {
     cat("  Genome-wide significant cis variants:", nrow(cis_raw), "\n")
 
     if (nrow(cis_raw) == 0) {
-      cat("  ✗ No significant cis-pQTLs\n")
+      cat("  No significant cis-pQTLs\n")
       return(NULL)
     }
 
+    # N approximated as Ferkingstad et al. 2021 — verify if a non-deCODE
+    # dataset is selected above.
     cis <- data.frame(
       rsid    = cis_raw$rsid,
       CHROM   = gene_info$chr,
@@ -324,10 +263,11 @@ fetch_cd40_opengwas <- function(gene_info) {
     return(cis)
 
   }, error = function(e) {
-    cat("  ✗ OpenGWAS fetch failed:", e$message, "\n")
+    cat("  OpenGWAS fetch failed:", e$message, "\n")
     return(NULL)
   })
 }
+
 
 # =============================================================================
 # Main analysis loop
@@ -350,6 +290,9 @@ for (prot in ALL_PROTEINS) {
 
   tryCatch({
 
+    # -------------------------------------------------------------------------
+    # Step 1: Load SomaScan data and filter to cis region
+    # -------------------------------------------------------------------------
     cat("\nStep 1: Loading SomaScan data...\n")
 
     if (prot == "CD40") {
@@ -357,17 +300,20 @@ for (prot in ALL_PROTEINS) {
     } else {
       filepath <- file.path("data/raw/", SOMASCAN_FILES[[prot]])
       if (!file.exists(filepath)) {
-        cat("  ✗ File not found:", filepath, "\n")
+        cat("  File not found:", filepath, "\n")
         next
       }
       cis <- parse_somascan_file(filepath, info)
     }
 
     if (is.null(cis) || nrow(cis) == 0) {
-      cat("  ✗ No cis-pQTLs found\n")
+      cat("  No cis-pQTLs found\n")
       next
     }
 
+    # -------------------------------------------------------------------------
+    # Step 2: LD clumping at both r² thresholds
+    # -------------------------------------------------------------------------
     cat("\nStep 2: LD clumping...\n")
     clumped_list <- ld_clump_variants(cis)
 
@@ -377,66 +323,55 @@ for (prot in ALL_PROTEINS) {
       cat("\n--- r² threshold:", r2_label, "---\n")
 
       if (nrow(clumped) == 0) {
-        cat("  ✗ No SNPs after clumping\n")
+        cat("  No SNPs after clumping\n")
         next
       }
 
       r2_outdir <- file.path(outdir, r2_label)
       dir.create(r2_outdir, showWarnings = FALSE)
 
-      # F-statistics
+      # -----------------------------------------------------------------------
+      # Step 3: F-statistics
+      # -----------------------------------------------------------------------
       clumped$R2 <- 2 * clumped$A1FREQ * (1 - clumped$A1FREQ) * clumped$BETA^2
       clumped$F  <- clumped$R2 * (clumped$N - 2) / (1 - clumped$R2)
 
-      cat("\nStep 4: Instrument strength:\n")
+      cat("\nStep 3: Instrument strength:\n")
       cat("  N instruments:", nrow(clumped), "\n")
       cat("  Mean F:", round(mean(clumped$F, na.rm = TRUE), 1), "\n")
       cat("  Min F:",  round(min(clumped$F,  na.rm = TRUE), 1), "\n")
       cat("  All F > 10:", all(clumped$F > 10, na.rm = TRUE), "\n")
 
-      # Merge with outcome
-      cat("\nStep 5: Merging with outcome...\n")
+      # -----------------------------------------------------------------------
+      # Step 4: Merge with outcome
+      # -----------------------------------------------------------------------
+      cat("\nStep 4: Merging with outcome...\n")
       merged <- merge(clumped[!is.na(clumped$rsid), ],
                       outcome, by.x = "rsid", by.y = "rsids")
       cat("  Overlapping SNPs:", nrow(merged), "\n")
 
       if (nrow(merged) == 0) {
-        cat("  ✗ No overlap with outcome\n")
+        cat("  No overlap with outcome\n")
         next
       }
 
-      # Harmonise alleles
-      cat("\nStep 6: Harmonising alleles...\n")
-      merged$match <- "mismatch"
-      merged$match[merged$ALLELE1 == merged$alt & merged$ALLELE0 == merged$ref] <- "match"
-      merged$match[merged$ALLELE1 == merged$ref & merged$ALLELE0 == merged$alt] <- "flip"
-
-      cat("  Match:", sum(merged$match == "match"),
-          "| Flip:", sum(merged$match == "flip"),
-          "| Mismatch:", sum(merged$match == "mismatch"), "\n")
-
-      merged$beta_outcome <- as.numeric(merged$beta)
-      merged$se_outcome   <- as.numeric(merged$sebeta)
-
-      flip_idx <- which(merged$match == "flip")
-      merged$beta_outcome[flip_idx] <- -merged$beta_outcome[flip_idx]
-
-      palindromic <- (merged$ALLELE1 == "A" & merged$ALLELE0 == "T") |
-                     (merged$ALLELE1 == "T" & merged$ALLELE0 == "A") |
-                     (merged$ALLELE1 == "G" & merged$ALLELE0 == "C") |
-                     (merged$ALLELE1 == "C" & merged$ALLELE0 == "G")
-
-      cat("  Removed", sum(palindromic), "palindromic SNPs\n")
-      final <- merged[!palindromic, ]
-      cat("  Final SNPs for MR:", nrow(final), "\n")
+      # -----------------------------------------------------------------------
+      # Step 5: Harmonise alleles
+      # harmonise_alleles() removes palindromic SNPs and mismatches,
+      # flips outcome betas where needed, and adds beta_outcome / se_outcome.
+      # -----------------------------------------------------------------------
+      cat("\nStep 5: Harmonising alleles...\n")
+      final <- harmonise_alleles(merged, beta_col = "beta", se_col = "sebeta")
 
       if (nrow(final) == 0) {
-        cat("  ✗ No SNPs after harmonisation\n")
+        cat("  No SNPs after harmonisation\n")
         next
       }
 
-      # MR
-      cat("\nStep 7: Mendelian Randomisation...\n")
+      # -----------------------------------------------------------------------
+      # Step 6: MR
+      # -----------------------------------------------------------------------
+      cat("\nStep 6: Mendelian Randomisation...\n")
       bx      <- final$BETA
       sx      <- final$SE
       by      <- final$beta_outcome
@@ -467,10 +402,12 @@ for (prot in ALL_PROTEINS) {
       )
       dev.off()
 
-      # Sensitivity analyses (>=3 SNPs)
+      # -----------------------------------------------------------------------
+      # Step 7: Sensitivity analyses (≥3 SNPs)
+      # -----------------------------------------------------------------------
       sens <- NULL
       if (nrow(final) >= 3) {
-        cat("\nStep 8: Sensitivity analyses...\n")
+        cat("\nStep 7: Sensitivity analyses...\n")
         ivw_res   <- ivw_est(bx, by, sx, sy)
         egger_res <- egger_est(bx, by, sx, sy)
         wm_res    <- wm_est(wald, w)
@@ -481,6 +418,8 @@ for (prot in ALL_PROTEINS) {
             format(egger_res$pval_alpha, scientific = TRUE, digits = 2), "\n")
         cat("  Weighted median OR:", round(exp(wm_res$beta), 3), "\n")
 
+        # Note: OR column is NA for the Egger intercept — the intercept is an
+        # additive pleiotropy term on the log-OR scale, not itself an OR.
         sens <- data.frame(
           protein  = prot,
           platform = "SomaScan",
@@ -491,7 +430,7 @@ for (prot in ALL_PROTEINS) {
           lower    = c(ivw_res$lower, egger_res$lower_beta, egger_res$lower_alpha, NA),
           upper    = c(ivw_res$upper, egger_res$upper_beta, egger_res$upper_alpha, NA),
           pval     = c(ivw_res$pval, egger_res$pval_beta, egger_res$pval_alpha, NA),
-          OR       = exp(c(ivw_res$beta, egger_res$beta, egger_res$alpha, wm_res$beta))
+          OR       = c(exp(ivw_res$beta), exp(egger_res$beta), NA, exp(wm_res$beta))
         )
 
         write.table(sens,
@@ -533,13 +472,14 @@ for (prot in ALL_PROTEINS) {
         instruments = final
       )
 
-      cat("\n✓ Complete:", info$gene, "(SomaScan |", r2_label, ")\n")
+      cat("\n  Complete:", info$gene, "(SomaScan |", r2_label, ")\n")
     }
 
   }, error = function(e) {
-    cat("\n✗ ERROR:", e$message, "\n")
+    cat("\n  ERROR:", e$message, "\n")
   })
 }
+
 
 # =============================================================================
 # Summary and cross-platform comparison
@@ -568,7 +508,7 @@ if (nrow(summary_somascan) > 0) {
 
   if (file.exists("data/processed/MR_summary_olink.rds")) {
 
-    olink <- readRDS("data/processed/MR_summary_olink.rds")
+    olink          <- readRDS("data/processed/MR_summary_olink.rds")
     shared_proteins <- intersect(unique(summary_somascan$gene), unique(olink$gene))
     cat("Proteins with results in both platforms:",
         paste(shared_proteins, collapse = ", "), "\n\n")
@@ -586,7 +526,7 @@ if (nrow(summary_somascan) > 0) {
         if (nrow(ol) == 0 || nrow(som) == 0) next
 
         direction <- ifelse(sign(ol$log_OR) == sign(som$log_OR),
-                            "✓ Consistent", "✗ Discordant")
+                            "Consistent", "Discordant")
 
         cat(sprintf("%-8s  OR=%.2f (%.2f-%.2f)      OR=%.2f (%.2f-%.2f)      %s\n",
                     g, ol$OR, ol$OR_lower, ol$OR_upper,
@@ -595,7 +535,7 @@ if (nrow(summary_somascan) > 0) {
     }
 
   } else {
-    cat("Olink summary not found — run 02_mr_analysis.R first\n")
+    cat("Olink summary not found — run 02_MR_analysis.R first\n")
   }
 
   saveRDS(summary_somascan, "data/processed/MR_summary_somascan.rds")
@@ -606,11 +546,10 @@ if (nrow(summary_somascan) > 0) {
   cat("Individual results: MR_somascan_[PROTEIN]/[r2_threshold]/\n")
 
 } else {
-  cat("✗ No successful analyses completed\n")
+  cat("  No successful analyses completed\n")
 }
 
 cat("\nANALYSIS COMPLETE\n")
 cat("Proteins attempted:", length(ALL_PROTEINS), "\n")
 cat("Note: TNF/IL6R/CSF2 from deCODE files; CD40 via IEU OpenGWAS\n")
 cat("Note: CSF2 has no significant cis-pQTLs in deCODE SomaScan\n")
-
