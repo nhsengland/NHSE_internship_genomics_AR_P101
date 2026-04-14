@@ -1,9 +1,9 @@
-# Mendelian Randomisation: Reverse MR — Does DLBCL causally affect protein levels?
-# Tests reverse causation for proteins significant in forward MR
-# Exposure: DLBCL (FinnGen R12 GWAS)   [was outcome in 02_MR_analysis_DLBCL.R]
-# Outcome:  Circulating protein levels  [was exposure in 02_MR_analysis_DLBCL.R]
+# Mendelian Randomisation: Reverse MR
+# Script 03: Does DLBCL causally affect circulating protein levels?
+# - Exposure: DLBCL (FinnGen R12 GWAS)   [was outcome in 02_MR_analysis.R]
+# - Outcome:  Circulating protein levels  [was exposure in 02_MR_analysis.R]
 #
-# Requires: 01_data_prep.R and 02_MR_analysis_DLBCL.R to have been run first
+# Requires: 01_data_prep.R and 02_MR_analysis.R to have been run first
 
 library(metafor)
 library(plyr)
@@ -12,12 +12,19 @@ library(data.table)
 library(meta)
 library(ieugwasr)
 
-Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
+source("utils.R")
+
+
+# =============================================================================
+# IEU OpenGWAS authentication
+# Token is read from the OPENGWAS_JWT environment variable (set in ~/.Renviron)
+# =============================================================================
+
 ieugwasr::check_access_token()
 
 
 # =============================================================================
-# Load intermediate data saved by 01_data_prep.R and 02_MR_analysis_DLBCL.R
+# Load intermediate data
 # =============================================================================
 
 cat("Loading intermediate data...\n")
@@ -31,8 +38,8 @@ P_THRESHOLD <- config$P_THRESHOLD
 LD_CLUMP_KB <- config$LD_CLUMP_KB
 LD_CLUMP_P  <- config$LD_CLUMP_P
 
-# For reverse MR use only the stricter r2 threshold — fewer DLBCL instruments
-# means less tolerance for residual LD
+# For reverse MR, use only the stricter r² threshold — fewer DLBCL instruments
+# means less tolerance for residual LD.
 LD_CLUMP_R2_REVERSE <- 0.01
 
 # Select proteins to test: anything FDR < 0.10 in forward MR (adjust as needed)
@@ -46,66 +53,8 @@ cat(" ", paste(proteins_to_test, collapse = ", "), "\n\n")
 
 
 # =============================================================================
-# Functions — identical to 02_MR_analysis_DLBCL.R
-# =============================================================================
-
-ivw_est <- function(bx, by, sx, sy) {
-  fit      <- summary(lm(by ~ bx - 1, weights = sy^-2))
-  beta     <- fit$coef[1, 1]
-  se       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  df       <- length(by) - 1
-  pval     <- 2 * (1 - pt(abs(beta/se), df))
-  ci_lower <- beta + (-1 * qt(df = df, 0.975) * se)
-  ci_upper <- beta + (1  * qt(df = df, 0.975) * se)
-  return(list(beta = beta, se = se, lower = ci_lower, upper = ci_upper, pval = pval))
-}
-
-egger_est <- function(bx, by, sx, sy) {
-  fit           <- summary(lm(by ~ bx, weights = sy^-2))
-  df            <- length(by) - 2
-  beta          <- fit$coef[2, 1]
-  se_beta       <- fit$coef[2, 2] / min(fit$sigma, 1)
-  pval_beta     <- 2 * (1 - pt(abs(beta/se_beta), df))
-  ci_lower_beta <- beta + (-1 * qt(df = df, 0.975) * se_beta)
-  ci_upper_beta <- beta + (1  * qt(df = df, 0.975) * se_beta)
-  alpha          <- fit$coef[1, 1]
-  se_alpha       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  pval_alpha     <- 2 * (1 - pt(abs(alpha/se_alpha), df))
-  ci_lower_alpha <- alpha + (-1 * qt(df = df, 0.975) * se_alpha)
-  ci_upper_alpha <- alpha + (1  * qt(df = df, 0.975) * se_alpha)
-  return(list(
-    beta = beta, se_beta = se_beta,
-    lower_beta = ci_lower_beta, upper_beta = ci_upper_beta, pval_beta = pval_beta,
-    alpha = alpha, se_alpha = se_alpha,
-    lower_alpha = ci_lower_alpha, upper_alpha = ci_upper_alpha, pval_alpha = pval_alpha
-  ))
-}
-
-wm_est <- function(betas, weights) {
-  n           <- length(betas)
-  ord         <- order(betas)
-  betas_ord   <- betas[ord]
-  weights_ord <- weights[ord]
-  cumsum_w    <- cumsum(weights_ord)
-  total_w     <- cumsum_w[n]
-  percentiles <- (100 / total_w) * (cumsum_w - weights_ord/2)
-  if(min(abs(percentiles - 50)) == 0) {
-    idx <- which(percentiles == 50)
-    return(list(beta = betas_ord[idx]))
-  }
-  below_50    <- sum(percentiles < 50)
-  idx1        <- below_50
-  idx2        <- below_50 + 1
-  median_beta <- betas_ord[idx1] +
-    (50 - percentiles[idx1]) * (betas_ord[idx2] - betas_ord[idx1]) /
-    (percentiles[idx2] - percentiles[idx1])
-  return(list(beta = median_beta))
-}
-
-
-# =============================================================================
 # Step 1: Build DLBCL exposure from FinnGen R12 GWAS
-# Same file used as outcome in 02_MR_analysis_DLBCL.R, now used as exposure
+# Same file used as outcome in 02_MR_analysis.R, now used as exposure
 # =============================================================================
 
 cat("Loading FinnGen R12 DLBCL GWAS as exposure...\n")
@@ -130,8 +79,8 @@ cat("  Genome-wide significant variants (P < 5e-8):", nrow(dlbcl_sig), "\n")
 
 RELAXED_THRESHOLD <- FALSE
 
-if(nrow(dlbcl_sig) < 3) {
-  # DLBCL is rare (~1,000 FinnGen cases) — GWS hits are often very few.
+if (nrow(dlbcl_sig) < 3) {
+  # DLBCL is rare (FinnGen R12: 1,505 cases) — GWS hits are often very few.
   # Relax to P < 1e-5 but flag prominently: a null result at this threshold
   # cannot conclusively exclude reverse causation (underpowered instruments).
   cat("\n  NOTE: Fewer than 3 GWS variants. Relaxing threshold to P < 1e-5.\n")
@@ -167,10 +116,12 @@ dlbcl_clumped_rsids <- tryCatch({
 dlbcl_instruments <- dlbcl_sig[dlbcl_sig$rsid %in% dlbcl_clumped_rsids, ]
 cat("  DLBCL instruments after clumping:", nrow(dlbcl_instruments), "\n")
 
-if(nrow(dlbcl_instruments) == 0) stop("No DLBCL instruments available.")
+if (nrow(dlbcl_instruments) == 0) stop("No DLBCL instruments available.")
 
-# F-statistics (approximate MAF = 0.5 since we don't have it from the GWAS file)
-N_DLBCL <- 1010 + 287137
+# Approximate F-statistics
+# FinnGen R12 DLBCL endpoint (C3_DLBCL_EXALLC): 1,505 cases / 378,749 controls
+# MAF approximated as 0.5 (conservative) as it is not available in FinnGen summary stats
+N_DLBCL <- 1505 + 378749
 dlbcl_instruments$R2 <- 2 * 0.5 * 0.5 * dlbcl_instruments$beta^2
 dlbcl_instruments$F  <- dlbcl_instruments$R2 * (N_DLBCL - 2) / (1 - dlbcl_instruments$R2)
 
@@ -180,12 +131,12 @@ cat("  Instruments with F > 10:", sum(dlbcl_instruments$F > 10),
 
 
 # =============================================================================
-# Main reverse MR loop — structure mirrors 02_MR_analysis_DLBCL.R exactly
+# Main reverse MR loop — structure mirrors 02_MR_analysis.R exactly
 # =============================================================================
 
 summary_df <- data.frame()
 
-for(prot in proteins_to_test) {
+for (prot in proteins_to_test) {
 
   info <- protein_info[[prot]]
   cat("\nANALYZING (REVERSE):", info$gene, "(", prot, ")\n")
@@ -201,26 +152,27 @@ for(prot in proteins_to_test) {
     # -------------------------------------------------------------------------
     cat("\nStep 1: Loading pQTL data (as outcome)...\n")
 
-    tarfile <- list.files("data/raw/", pattern = paste0(prot, ".*\\.tar$|", info$gene, ".*\\.tar$"))
-    if(length(tarfile) > 0) {
+    tarfile <- list.files("data/raw/",
+                          pattern = paste0(prot, ".*\\.tar$|", info$gene, ".*\\.tar$"))
+    if (length(tarfile) > 0) {
+      cat("  Extracting", tarfile[1], "...\n")
       system(paste0("tar -xf 'data/raw/", tarfile[1], "'"))
     }
 
     files <- list.files(pattern = info$pattern, full.names = TRUE, recursive = TRUE)
-    if(length(files) == 0) { cat("  No pQTL files found\n"); next }
+    if (length(files) == 0) { cat("  No files found\n"); next }
 
     pqtl      <- rbindlist(lapply(files, fread))
     pqtl$pval <- 10^(-pqtl$LOG10P)
-    cat("  Total pQTL variants:", format(nrow(pqtl), big.mark = ","), "\n")
+    cat("  Loaded", format(nrow(pqtl), big.mark = ","), "variants\n")
 
     # -------------------------------------------------------------------------
-    # Step 2: Map rsIDs (same rsID map files used in 02_)
+    # Step 2: Map rsIDs across the full pQTL file (needed for allele lookup)
     # -------------------------------------------------------------------------
     cat("\nStep 2: Mapping rsIDs...\n")
-
     rsid_file <- paste0("data/raw/olink_rsid_map_mac5_info03_b0_7_chr",
                         info$chr, "_patched_v2.tsv.gz")
-    if(!file.exists(rsid_file)) { cat("  rsID map not found:", rsid_file, "\n"); next }
+    if (!file.exists(rsid_file)) { cat("  rsID map not found:", rsid_file, "\n"); next }
 
     rsid_map <- fread(rsid_file, select = c("ID", "rsid"))
     pqtl     <- merge(pqtl, rsid_map, by = "ID", all.x = TRUE)
@@ -229,7 +181,7 @@ for(prot in proteins_to_test) {
 
     # -------------------------------------------------------------------------
     # Step 3: Extract DLBCL instrument SNPs from pQTL file
-    # Equivalent to Step 6 in 02_ (merge with outcome) — roles are now flipped
+    # Equivalent to Step 7 in 02_ (merge with outcome) — roles are now flipped
     # -------------------------------------------------------------------------
     cat("\nStep 3: Extracting DLBCL instruments from pQTL file...\n")
 
@@ -241,42 +193,37 @@ for(prot in proteins_to_test) {
     )
 
     cat("  Overlapping SNPs:", nrow(merged), "/", nrow(dlbcl_instruments), "\n")
-    if(nrow(merged) == 0) { cat("  No overlap\n"); next }
+    if (nrow(merged) == 0) { cat("  No overlap\n"); next }
 
     # -------------------------------------------------------------------------
-    # Step 4: Harmonise alleles — same logic as Step 7 in 02_
+    # Step 4: Harmonise alleles
     # Exposure alleles: dlbcl_instruments$ref / $alt
     # Outcome alleles:  pQTL ALLELE0 / ALLELE1
+    # harmonise_alleles() removes palindromic SNPs and mismatches.
     # -------------------------------------------------------------------------
     cat("\nStep 4: Harmonizing alleles...\n")
 
-    merged$match <- "mismatch"
-    merged$match[merged$alt == merged$ALLELE1 & merged$ref == merged$ALLELE0] <- "match"
-    merged$match[merged$alt == merged$ALLELE0 & merged$ref == merged$ALLELE1] <- "flip"
+    # Rename DLBCL allele columns to match harmonise_alleles() expectations
+    # (which uses ALLELE1/ALLELE0 for exposure and ref/alt for outcome)
+    # Here roles are flipped: DLBCL is exposure (ref/alt), protein is outcome (ALLELE1/ALLELE0)
+    # We temporarily rename to a consistent frame:
+    merged$ref_exp  <- merged$ref
+    merged$alt_exp  <- merged$alt
+    merged$ref      <- merged$ALLELE0   # protein other allele -> ref
+    merged$alt      <- merged$ALLELE1   # protein effect allele -> alt
 
-    cat("  Match:", sum(merged$match == "match"),
-        ", Flip:", sum(merged$match == "flip"),
-        ", Mismatch:", sum(merged$match == "mismatch"), "\n")
+    final <- harmonise_alleles(merged, beta_col = "BETA", se_col = "SE")
 
-    merged$beta_protein <- merged$BETA
-    merged$se_protein   <- merged$SE
-    flip_idx <- which(merged$match == "flip")
-    merged$beta_protein[flip_idx] <- -merged$beta_protein[flip_idx]
+    if (nrow(final) == 0) next
 
-    palindromic <- (merged$alt == "A" & merged$ref == "T") |
-      (merged$alt == "T" & merged$ref == "A") |
-      (merged$alt == "G" & merged$ref == "C") |
-      (merged$alt == "C" & merged$ref == "G")
-
-    cat("  Removed", sum(palindromic), "palindromic SNPs\n")
-    final <- merged[!palindromic & merged$match != "mismatch", ]
-    cat("  Final SNPs for MR:", nrow(final), "\n")
-    if(nrow(final) == 0) next
+    # Rename harmonised outcome columns for clarity
+    names(final)[names(final) == "beta_outcome"] <- "beta_protein"
+    names(final)[names(final) == "se_outcome"]   <- "se_protein"
 
     # -------------------------------------------------------------------------
-    # Step 5: MR — same methods as Step 8 in 02_
+    # Step 5: MR
     # bx = DLBCL beta (log-OR), by = protein beta (SD units)
-    # Result interpreted as: SD change in protein per log-OR increase in DLBCL
+    # Result: SD change in protein per log-OR increase in DLBCL liability
     # Use sm = "MD" not "OR" since outcome is continuous (protein level)
     # -------------------------------------------------------------------------
     cat("\nStep 5: Mendelian Randomization...\n")
@@ -290,20 +237,20 @@ for(prot in proteins_to_test) {
     se_wald <- sqrt((sy^2 / bx^2) + (by^2 / bx^4) * sx^2)
     w       <- 1 / se_wald^2
 
-    mr <- metagen(wald, se_wald, comb.fixed = TRUE, sm = "MD")
+    mr <- metagen(wald, se_wald, common = TRUE, sm = "MD")
 
-    cat("  IVW beta:", round(mr$TE.fixed, 4),
-        " (95% CI:", round(mr$lower.fixed, 4), "-", round(mr$upper.fixed, 4), ")\n")
+    cat("  IVW beta:", round(mr$TE.common, 4),
+        " (95% CI:", round(mr$lower.common, 4), "-", round(mr$upper.common, 4), ")\n")
     cat("  [SD change in", info$gene, "per log-OR increase in DLBCL liability]\n")
-    cat("  P-value:", format(mr$pval.fixed, scientific = TRUE, digits = 2), "\n")
+    cat("  P-value:", format(mr$pval.common, scientific = TRUE, digits = 2), "\n")
 
     # Forest plot — logeffect = FALSE because outcome is continuous, not binary
     pdf(file.path(outdir, paste0(prot, "_reverse_forest.pdf")),
         width = 10, height = max(6, nrow(final) + 3))
     ord <- order(wald)
     metaplot(
-      c(wald[ord], mr$TE.fixed),
-      c(se_wald[ord], mr$seTE.fixed),
+      c(wald[ord], mr$TE.common),
+      c(se_wald[ord], mr$seTE.common),
       labels     = c(final$rsid[ord], "Overall"),
       conf.level = 0.95,
       logeffect  = FALSE,
@@ -317,10 +264,10 @@ for(prot in proteins_to_test) {
     dev.off()
 
     # -------------------------------------------------------------------------
-    # Step 6: Sensitivity analyses — same as Step 9 in 02_
+    # Step 6: Sensitivity analyses (requires ≥3 SNPs)
     # -------------------------------------------------------------------------
     sens <- NULL
-    if(nrow(final) >= 3) {
+    if (nrow(final) >= 3) {
       cat("\nStep 6: Sensitivity analyses...\n")
 
       ivw_res   <- ivw_est(bx, by, sx, sy)
@@ -333,6 +280,8 @@ for(prot in proteins_to_test) {
           format(egger_res$pval_alpha, scientific = TRUE, digits = 2), "\n")
       cat("  Weighted median beta:", round(wm_res$beta, 4), "\n")
 
+      # Note: outcome is continuous (protein SD units), so no OR column here.
+      # Egger intercept is a pleiotropy test on the same scale — not exponentiated.
       sens <- data.frame(
         protein = prot,
         gene    = info$gene,
@@ -349,7 +298,7 @@ for(prot in proteins_to_test) {
     }
 
     # Save main result — same structure as 02_ for easy comparison
-    p_het    <- pchisq(mr$Q, mr$df.Q, lower.tail = FALSE)
+    p_het <- pchisq(mr$Q, mr$df.Q, lower.tail = FALSE)
 
     main_res <- data.frame(
       protein            = prot,
@@ -357,11 +306,11 @@ for(prot in proteins_to_test) {
       direction          = "DLBCL -> protein",
       n_dlbcl_ivs        = nrow(dlbcl_instruments),
       n_overlapping      = nrow(final),
-      beta               = mr$TE.fixed,
-      se                 = mr$seTE.fixed,
-      beta_lower         = mr$lower.fixed,
-      beta_upper         = mr$upper.fixed,
-      pval               = mr$pval.fixed,
+      beta               = mr$TE.common,
+      se                 = mr$seTE.common,
+      beta_lower         = mr$lower.common,
+      beta_upper         = mr$upper.common,
+      pval               = mr$pval.common,
       I2                 = mr$I2,
       p_het              = p_het,
       mean_F_dlbcl       = round(mean(final$F), 1),
@@ -372,10 +321,10 @@ for(prot in proteins_to_test) {
                 sep = "\t", row.names = FALSE, quote = FALSE)
 
     summary_df <- rbind(summary_df, main_res)
-    cat("\n OK Reverse MR complete for", info$gene, "\n")
+    cat("\n  Reverse MR complete for", info$gene, "\n")
 
   }, error = function(e) {
-    cat("\n ERROR:", e$message, "\n")
+    cat("\n  ERROR:", e$message, "\n")
   })
 }
 
@@ -387,7 +336,7 @@ for(prot in proteins_to_test) {
 cat("\n\nSUMMARY OF REVERSE MR\n")
 cat("Exposure: DLBCL (FinnGen R12)  |  Outcome: circulating proteins (UKB-PPP)\n\n")
 
-if(nrow(summary_df) > 0) {
+if (nrow(summary_df) > 0) {
 
   summary_df$FDR <- p.adjust(summary_df$pval, method = "fdr")
   summary_df     <- summary_df[order(summary_df$pval), ]
@@ -402,7 +351,7 @@ if(nrow(summary_df) > 0) {
   cat("  pval < 0.05: DLBCL may causally alter protein levels\n")
   cat("               -> bidirectional relationship, discuss in report\n")
 
-  if(RELAXED_THRESHOLD) {
+  if (RELAXED_THRESHOLD) {
     cat("\n  RELAXED THRESHOLD WARNING:\n")
     cat("  A null result here does not conclusively exclude reverse causation.\n")
     cat("  Limited DLBCL GWAS power means instruments may be weak.\n")
