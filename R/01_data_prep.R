@@ -1,5 +1,11 @@
 # Mendelian Randomisation: Protein biomarkers and DLBCL risk
-# Analysis of multiple proteins using cis-pQTLs from UKB-PPP
+# Script 01: Data preparation
+# - Loads gene coordinates, outcome GWAS, and analysis config
+# - Saves intermediate data for use in downstream scripts
+#
+# BEFORE RUNNING: add your IEU OpenGWAS JWT token to ~/.Renviron:
+#   OPENGWAS_JWT=your_token_here
+# Then restart R. Never paste the token directly into this script.
 
 library(metafor)
 library(plyr)
@@ -9,47 +15,55 @@ library(stringr)
 library(meta)
 library(httr)
 library(jsonlite)
-library(ieugwasr)  
+library(ieugwasr)
+
+source("utils.R")
 
 
-Sys.setenv(OPENGWAS_JWT = Sys.getenv("OPENGWAS_JWT"))
+# =============================================================================
+# IEU OpenGWAS authentication
+# Token is read from the OPENGWAS_JWT environment variable (set in ~/.Renviron)
+# =============================================================================
+
 ieugwasr::check_access_token()
 
 
+# =============================================================================
 # Configuration
+# =============================================================================
 
-# Analysis parameters
-CIS_WINDOW <- 5000000      # +/- 5Mb around gene
-P_THRESHOLD <- 5e-8        # Genome-wide significance
+CIS_WINDOW  <- 5000000        # +/- 5 Mb around gene
+P_THRESHOLD <- 5e-8           # Genome-wide significance
 
 # LD clumping parameters
-LD_CLUMP_KB  <- 250        # 250 kb window
-LD_CLUMP_R2  <- c(0.1, 0.01)  # Run at both thresholds per expert recommendation
-LD_CLUMP_P   <- 1          # Include all significant SNPs
+LD_CLUMP_KB  <- 10000         # 10,000 kb window
+LD_CLUMP_R2  <- c(0.1, 0.01) # Run at both thresholds per expert recommendation
+LD_CLUMP_P   <- 1             # Include all significant SNPs in clumping input
 
 
+# =============================================================================
 # Functions
+# =============================================================================
 
-# Get gene coordinates from Ensembl
+# Get gene coordinates from Ensembl REST API (GRCh37)
 get_coords <- function(gene, build = "GRCh37") {
-  base_url <- ifelse(build == "GRCh37", 
+  base_url <- ifelse(build == "GRCh37",
                      "https://grch37.rest.ensembl.org",
                      "https://rest.ensembl.org")
-  
-  url <- paste0(base_url, "/lookup/symbol/homo_sapiens/", gene, 
-                "?content-type=application/json")
-  
+
+  url  <- paste0(base_url, "/lookup/symbol/homo_sapiens/", gene,
+                 "?content-type=application/json")
   resp <- GET(url)
-  
-  if(status_code(resp) == 200) {
+
+  if (status_code(resp) == 200) {
     info <- fromJSON(content(resp, "text"))
     chr  <- as.integer(sub("chr", "", info$seq_region_name))
-    
-    cat(sprintf("  %-10s chr%-2d: %12s - %12s\n", 
+
+    cat(sprintf("  %-10s chr%-2d: %12s - %12s\n",
                 gene, chr,
-                format(info$start, big.mark=","),
-                format(info$end, big.mark=",")))
-    
+                format(info$start, big.mark = ","),
+                format(info$end,   big.mark = ",")))
+
     return(list(chr = chr, start = info$start, end = info$end))
   } else {
     warning("Could not find gene: ", gene)
@@ -57,117 +71,10 @@ get_coords <- function(gene, build = "GRCh37") {
   }
 }
 
-# LD-based clumping using IEU GWAS API
-# Runs clumping at each r² threshold in LD_CLUMP_R2 and returns a named list,
-# e.g. list(r2_0.1 = <data.frame>, r2_0.01 = <data.frame>)
-ld_clump_variants <- function(dat, kb = LD_CLUMP_KB, r2_thresholds = LD_CLUMP_R2, p = LD_CLUMP_P) {
-  
-  clump_input <- data.frame(
-    rsid = dat$rsid,
-    pval = dat$pval,
-    id   = "exposure"
-  )
-  clump_input <- clump_input[!is.na(clump_input$rsid), ]
-  
-  if(nrow(clump_input) == 0) {
-    warning("No valid rsIDs for clumping")
-    return(setNames(lapply(r2_thresholds, function(x) dat[0, ]),
-                    paste0("r2_", r2_thresholds)))
-  }
-  
-  results <- lapply(r2_thresholds, function(r2) {
-    cat("  LD clumping: window =", kb, "kb, r² <", r2, "\n")
-    
-    clumped <- ld_clump(
-      dat      = clump_input,
-      clump_kb = kb,
-      clump_r2 = r2,
-      clump_p  = p,
-      pop      = "EUR"
-    )
-    
-    out <- dat[dat$rsid %in% clumped$rsid, ]
-    cat("  ->", nrow(dat), "SNPs in,", nrow(out), "SNPs retained\n")
-    out
-  })
-  
-  names(results) <- paste0("r2_", r2_thresholds)
-  return(results)
-}
 
-# IVW analysis
-ivw_est <- function(bx, by, sx, sy) {
-  fit <- summary(lm(by ~ bx - 1, weights = sy^-2))
-  
-  beta     <- fit$coef[1, 1]
-  se       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  df       <- length(by) - 1
-  pval     <- 2 * (1 - pt(abs(beta/se), df))
-  ci_lower <- beta + (-1 * qt(df = df, 0.975) * se)
-  ci_upper <- beta + (1  * qt(df = df, 0.975) * se)
-  
-  return(list(beta = beta, se = se, 
-              lower = ci_lower, upper = ci_upper, 
-              pval = pval))
-}
-
-# MR-Egger
-egger_est <- function(bx, by, sx, sy) {
-  fit <- summary(lm(by ~ bx, weights = sy^-2))
-  df  <- length(by) - 2
-  
-  # Slope (causal estimate)
-  beta          <- fit$coef[2, 1]
-  se_beta       <- fit$coef[2, 2] / min(fit$sigma, 1)
-  pval_beta     <- 2 * (1 - pt(abs(beta/se_beta), df))
-  ci_lower_beta <- beta + (-1 * qt(df = df, 0.975) * se_beta)
-  ci_upper_beta <- beta + (1  * qt(df = df, 0.975) * se_beta)
-  
-  # Intercept (pleiotropy test)
-  alpha          <- fit$coef[1, 1]
-  se_alpha       <- fit$coef[1, 2] / min(fit$sigma, 1)
-  pval_alpha     <- 2 * (1 - pt(abs(alpha/se_alpha), df))
-  ci_lower_alpha <- alpha + (-1 * qt(df = df, 0.975) * se_alpha)
-  ci_upper_alpha <- alpha + (1  * qt(df = df, 0.975) * se_alpha)
-  
-  return(list(
-    beta = beta, se_beta = se_beta,
-    lower_beta = ci_lower_beta, upper_beta = ci_upper_beta,
-    pval_beta = pval_beta,
-    alpha = alpha, se_alpha = se_alpha,
-    lower_alpha = ci_lower_alpha, upper_alpha = ci_upper_alpha,
-    pval_alpha = pval_alpha
-  ))
-}
-
-# Weighted median
-wm_est <- function(betas, weights) {
-  n           <- length(betas)
-  ord         <- order(betas)
-  betas_ord   <- betas[ord]
-  weights_ord <- weights[ord]
-  
-  cumsum_w  <- cumsum(weights_ord)
-  total_w   <- cumsum_w[n]
-  percentiles <- (100 / total_w) * (cumsum_w - weights_ord/2)
-  
-  if(min(abs(percentiles - 50)) == 0) {
-    idx <- which(percentiles == 50)
-    return(list(beta = betas_ord[idx]))
-  }
-  
-  below_50   <- sum(percentiles < 50)
-  idx1       <- below_50
-  idx2       <- below_50 + 1
-  median_beta <- betas_ord[idx1] + 
-    (50 - percentiles[idx1]) * (betas_ord[idx2] - betas_ord[idx1]) / 
-    (percentiles[idx2] - percentiles[idx1])
-  
-  return(list(beta = median_beta))
-}
-
-
+# =============================================================================
 # Define proteins to analyse
+# =============================================================================
 
 proteins <- list(
   # === BAFF/APRIL PATHWAY ===
@@ -219,7 +126,9 @@ proteins <- list(
 )
 
 
+# =============================================================================
 # Verify rsID mapping files
+# =============================================================================
 
 cat("rsID MAPPING FILES\n")
 
@@ -227,9 +136,10 @@ needed_chrs <- c(1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13, 16, 17, 19, 20, 22, "X")
 missing_chrs <- c()
 found_chrs   <- c()
 
-for(chr in needed_chrs) {
-  file <- paste0("data/raw/olink_rsid_map_mac5_info03_b0_7_chr", chr, "_patched_v2.tsv.gz")
-  if(file.exists(file)) {
+for (chr in needed_chrs) {
+  file <- paste0("data/raw/olink_rsid_map_mac5_info03_b0_7_chr",
+                 chr, "_patched_v2.tsv.gz")
+  if (file.exists(file)) {
     found_chrs <- c(found_chrs, chr)
   } else {
     missing_chrs <- c(missing_chrs, chr)
@@ -238,23 +148,27 @@ for(chr in needed_chrs) {
 
 cat("Found:", length(found_chrs), "/", length(needed_chrs), "rsID mapping files\n")
 
-if(length(missing_chrs) > 0) {
-  cat("\n⚠ WARNING: Missing rsID mapping files for chromosomes:", 
-      paste(missing_chrs, collapse=", "), "\n")
-  cat("Proteins on these chromosomes will be skipped.\n")
+if (length(missing_chrs) > 0) {
+  cat("\n  WARNING: Missing rsID mapping files for chromosomes:",
+      paste(missing_chrs, collapse = ", "), "\n")
+  cat("  Proteins on these chromosomes will be skipped.\n")
 } else {
-  cat("✓ All required rsID mapping files present!\n")
+  cat("  All required rsID mapping files present.\n")
 }
 
 
+# =============================================================================
 # Get gene coordinates
+# =============================================================================
+
+cat("\nGENE COORDINATES\n")
 
 protein_info <- list()
-for(prot_id in names(proteins)) {
-  gene_name <- if(prot_id == "IL12A_IL12B") "IL12B" else proteins[[prot_id]]$gene
+for (prot_id in names(proteins)) {
+  gene_name <- if (prot_id == "IL12A_IL12B") "IL12B" else proteins[[prot_id]]$gene
   coords    <- get_coords(gene_name)
-  
-  if(!is.null(coords)) {
+
+  if (!is.null(coords)) {
     protein_info[[prot_id]] <- c(proteins[[prot_id]], coords)
   }
 }
@@ -262,26 +176,29 @@ for(prot_id in names(proteins)) {
 cat("\nFound coordinates for", length(protein_info), "proteins\n")
 
 
+# =============================================================================
 # Load outcome data
+# =============================================================================
 
-cat("LOADING OUTCOME DATA\n")
-
+cat("\nLOADING OUTCOME DATA\n")
 
 outcome <- fread("data/raw/finngen_R12_DLBCL.gz")
 cat("Loaded", nrow(outcome), "variants from FinnGen R12 DLBCL\n")
 
 
-
+# =============================================================================
 # Print analysis settings
+# =============================================================================
 
-cat("ANALYSIS SETTINGS\n")
+cat("\nANALYSIS SETTINGS\n")
 cat("Total proteins to analyze:", length(protein_info), "\n")
-cat("cis-pQTL window: ±", CIS_WINDOW/1000000, "Mb\n")
+cat("cis-pQTL window: ±", CIS_WINDOW / 1000000, "Mb\n")
 cat("P-value threshold:", P_THRESHOLD, "\n")
 cat("Clumping: LD-based (IEU API)\n")
 cat("  - Window:", LD_CLUMP_KB, "kb\n")
 cat("  - LD thresholds: r² <", paste(LD_CLUMP_R2, collapse = " and r² < "), "\n")
 cat("  - Reference: 1000 Genomes EUR\n")
+
 
 # =============================================================================
 # Save intermediate datasets for use in downstream scripts
@@ -290,7 +207,7 @@ cat("  - Reference: 1000 Genomes EUR\n")
 dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
 
 # 1. protein_info — gene coordinates + file patterns for all 31 proteins
-#    Used in: 02_MR_analysis_DLBCL.R, 03_sensitivity_somascan.R
+#    Used in: 02_MR_analysis.R, 03_reverse_MR.R, 04_sensitivity_somascan.R
 saveRDS(protein_info, "data/processed/protein_info.rds")
 
 # 2. outcome — FinnGen R12 DLBCL GWAS summary statistics
