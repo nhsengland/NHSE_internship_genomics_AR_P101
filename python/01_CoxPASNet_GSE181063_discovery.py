@@ -54,7 +54,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.impute import SimpleImputer
 from sksurv.metrics import concordance_index_censored
 
-PREPROCESSED_PKL = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/results_gse181063/preprocessed.pkl"
+PREPROCESSED_PKL = "./results_gse181063/preprocessed.pkl"
 SEED = 3
 
 # ── Load preprocessed pickle ──────────────────────────────────────────────────
@@ -305,10 +305,10 @@ warnings.filterwarnings("ignore")
 #  CONFIGURATION
 # ═══════════════════════════════════════════════════════
 
-PREPROCESSED_PKL = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/results_gse181063/preprocessed.pkl"
+PREPROCESSED_PKL = "./results_gse181063/preprocessed.pkl"
 
 GMT_PATHS = [
-    os.path.expanduser("/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/h.all.v2026.1.Hs.symbols.gmt")
+    os.path.expanduser("./h.all.v2026.1.Hs.symbols.gmt")
 ]
 
 # ── CANONICAL 24-PATHWAY WHITELIST ───────────────────────────────────────────

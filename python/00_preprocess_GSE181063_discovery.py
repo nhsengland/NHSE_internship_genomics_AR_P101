@@ -5,7 +5,7 @@ Bug: extract_gene_symbol() split "ILMN_1234567" on "_" → "ILMN" for every prob
 Fix: fetch ILMN probe → gene symbol map from NCBI GEO via HTTPS (no FTP).
 
 Run locally. Expects:
-    /Users/scar/Downloads/GSE181063_series_matrix.txt.gz
+    ./GSE181063_series_matrix.txt.gz
 
 Produces:
     results_gse181063/preprocessed.pkl   (overwrites existing)
@@ -20,8 +20,8 @@ from pathlib import Path
 from collections import defaultdict
 
 # ── Config ────────────────────────────────────────────────────────────────────
-SERIES_MATRIX       = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/GSE181063_series_matrix.txt.gz"
-OUT_DIR             = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/results_gse181063"
+SERIES_MATRIX       = "./GSE181063_series_matrix.txt.gz"
+OUT_DIR             = "./results_gse181063"
 OUT_PKL             = f"{OUT_DIR}/preprocessed.pkl"
 PROBE_MAP_CACHE     = f"{OUT_DIR}/ilmn_probe_gene_map.pkl"
 

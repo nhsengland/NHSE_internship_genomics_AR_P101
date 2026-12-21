@@ -39,9 +39,9 @@ from scipy.stats import t as t_dist
 warnings.filterwarnings('ignore')
 
 # ── Paths — update these ──────────────────────────────────────────────────────
-PKL_GSE181063 = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/results_gse181063/preprocessed.pkl"
-PKL_GSE10846 = "/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/results_gse10846/preprocessed.pkl"
-GMT_PATH       = os.path.expanduser("/Users/scar/Library/CloudStorage/OneDrive-UniversityofLeeds/h.all.v2026.1.Hs.symbols.gmt")
+PKL_GSE181063 = "./results_gse181063/preprocessed.pkl"
+PKL_GSE10846 = "./results_gse10846/preprocessed.pkl"
+GMT_PATH       = os.path.expanduser("./h.all.v2026.1.Hs.symbols.gmt")
 OUTPUT_DIR     = "validation_results"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
